@@ -6,7 +6,18 @@ class FormsSupportTicketService
 
   class << self
     def configured?
-      ENV["FORMS_SUPPORT_API_SECRET"].present? && ENV["FORMS_SUPPORT_API_URL"].present?
+      return false unless ENV["FORMS_SUPPORT_API_SECRET"].present?
+      return false unless ENV["FORMS_SUPPORT_API_URL"].present?
+
+      uri = URI.parse(ENV["FORMS_SUPPORT_API_URL"])
+      private_host = ENV["FORMS_SUPPORT_API_ALLOWED_HOST"].to_s
+      allowed_internal = private_host.match?(/\A[a-z][a-z0-9-]*\z/) &&
+                         uri.host == private_host
+      uri.scheme == "http" && uri.userinfo.nil? &&
+        (uri.host == "127.0.0.1" || allowed_internal) &&
+        uri.path == "/api/internal/support_enquiries"
+    rescue URI::InvalidURIError
+      false
     end
 
     def create!(comment:, requester:, tags:)
