@@ -39,7 +39,8 @@ class FormsSupportTicketService
                          uri.host == private_host
       allowed_host = uri.host == "127.0.0.1" || allowed_internal
       unless uri.scheme == "http" && allowed_host && uri.userinfo.nil? &&
-             uri.path == "/api/internal/support_enquiries"
+             (uri.path == "/api/internal/support_enquiries" ||
+              uri.path.match?(/\A\/api\/internal\/support_enquiries\/status\/[A-Za-z0-9_-]{35,60}\z/))
         raise DeliveryError, "Unsupported private support service address"
       end
       now = Time.now.to_i.to_s
