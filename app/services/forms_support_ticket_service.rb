@@ -31,7 +31,17 @@ class FormsSupportTicketService
     def signed_request!(method, suffix, body)
       raise DeliveryError, "Support service is not configured" unless configured?
       uri = URI.parse(ENV.fetch("FORMS_SUPPORT_API_URL") + suffix)
-      raise DeliveryError, "Unsupported support service address" unless uri.scheme == "http" && uri.host == "127.0.0.1"
+      # Permit only the loopback endpoint or the explicitly configured
+      # single-label private Docker service. Public hosts and metadata
+      # addresses are not valid support recipients.
+      private_host = ENV["FORMS_SUPPORT_API_ALLOWED_HOST"].to_s
+      allowed_internal = private_host.match?(/\A[a-z][a-z0-9-]*\z/) &&
+                         uri.host == private_host
+      allowed_host = uri.host == "127.0.0.1" || allowed_internal
+      unless uri.scheme == "http" && allowed_host && uri.userinfo.nil? &&
+             uri.path == "/api/internal/support_enquiries"
+        raise DeliveryError, "Unsupported private support service address"
+      end
       now = Time.now.to_i.to_s
       signature = OpenSSL::HMAC.hexdigest("SHA256", ENV.fetch("FORMS_SUPPORT_API_SECRET"), "#{now}.#{body}")
       request = method == :post ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
