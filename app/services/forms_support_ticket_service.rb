@@ -31,7 +31,16 @@ class FormsSupportTicketService
     def signed_request!(method, suffix, body)
       raise DeliveryError, "Support service is not configured" unless configured?
       uri = URI.parse(ENV.fetch("FORMS_SUPPORT_API_URL") + suffix)
-      raise DeliveryError, "Unsupported support service address" unless uri.scheme == "http" && uri.host == "127.0.0.1"
+      # The published Product Page may call either its own loopback relay or
+      # the single named Forms Admin receiver on an isolated Docker network.
+      # Never follow a public or operator-supplied arbitrary destination.
+      trusted_receiver = uri.host == "127.0.0.1" ||
+        (uri.host == "forms-support-admin" && uri.port == 3000)
+      expected_path = "/api/internal/support_enquiries#{suffix}"
+      unless uri.scheme == "http" && trusted_receiver && uri.userinfo.nil? &&
+             uri.query.nil? && uri.fragment.nil? && uri.path == expected_path
+        raise DeliveryError, "Unsupported support service address"
+      end
       now = Time.now.to_i.to_s
       signature = OpenSSL::HMAC.hexdigest("SHA256", ENV.fetch("FORMS_SUPPORT_API_SECRET"), "#{now}.#{body}")
       request = method == :post ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
@@ -39,7 +48,7 @@ class FormsSupportTicketService
       request["X-UH-Support-Signature"] = signature
       request["Content-Type"] = "application/json"
       request.body = body if method == :post
-      response = Net::HTTP.start(uri.host, uri.port, open_timeout: 3, read_timeout: 6) { |http| http.request(request) }
+      response = Net::HTTP.start(uri.host, uri.port, nil, nil, nil, nil, open_timeout: 3, read_timeout: 6) { |http| http.request(request) }
       if response.is_a?(Net::HTTPSuccess)
         JSON.parse(response.body)
       elsif response.code.to_i == 404
@@ -47,7 +56,7 @@ class FormsSupportTicketService
       else
         raise DeliveryError, "Support service did not accept the request (#{response.code})"
       end
-    rescue JSON::ParserError, IOError, SocketError, Timeout::Error, Errno::ECONNREFUSED => error
+    rescue URI::InvalidURIError, JSON::ParserError, IOError, SocketError, Timeout::Error, Errno::ECONNREFUSED => error
       Rails.logger.error("GOV.UH Forms support delivery failed: #{error.class}")
       raise DeliveryError, "The support service could not accept the request. Please try again."
     end
