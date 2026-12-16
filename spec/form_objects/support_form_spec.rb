@@ -11,7 +11,7 @@ RSpec.describe SupportForm, type: :model do
   end
 
   describe "validations" do
-    described_class::I_NEED_HELP_WITH_OPTIONS.each do |option|
+    SupportForm::I_NEED_HELP_WITH_OPTIONS.each do |option|
       it "allows #{option} at the support choice stage" do
         expect(described_class.new(i_need_help_with: option)).to be_valid
       end
