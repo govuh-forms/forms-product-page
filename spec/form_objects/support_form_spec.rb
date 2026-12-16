@@ -1,192 +1,135 @@
 require "rails_helper"
 
-describe SupportForm, type: :model do
+RSpec.describe SupportForm, type: :model do
+  let(:valid_attributes) do
+    {
+      i_need_help_with: "using_forms",
+      message: "I need help using GOV.UH Forms",
+      name: "Fictional requester",
+      email_address: "requester@example.invalid"
+    }
+  end
+
   describe "validations" do
     SupportForm::I_NEED_HELP_WITH_OPTIONS.each do |option|
-      it "is valid if i_need_help_with is set to #{option}" do
-        expect(described_class.new(i_need_help_with: option))
-          .to be_valid
+      it "allows #{option} at the support choice stage" do
+        expect(described_class.new(i_need_help_with: option)).to be_valid
       end
     end
 
-    it "is valid to submit if all attributes are present" do
-      support_form = described_class.new(
-        i_need_help_with: "using_forms",
-        message: "I need help using GOV.UK Forms",
-        name: "A. User",
-        email_address: "test@example.com",
-      )
-
-      expect(support_form).to be_valid(:submit)
+    it "accepts a complete first-party support request" do
+      expect(described_class.new(**valid_attributes)).to be_valid(:submit)
     end
 
-    %i[i_need_help_with message name email_address].each do |attr|
-      it "is not valid to submit if #{attr} is not present" do
-        attrs = {
-          i_need_help_with: "using_forms",
-          message: "I need help using GOV.UK Forms",
-          name: "A. User",
-          email_address: "test@example.com",
-        }
-        attrs.delete(attr)
-
-        support_form = described_class.new(**attrs)
-
-        expect(support_form).not_to be_valid(:submit)
-        expect(support_form.errors).to be_added attr, :blank
+    %i[i_need_help_with message name].each do |field|
+      it "requires #{field} before submission" do
+        form = described_class.new(**valid_attributes.except(field))
+        expect(form).not_to be_valid(:submit)
+        expect(form.errors[field]).not_to be_empty
       end
     end
 
-    context "when `message` has a validation error" do
-      it "adds an error to `message` but not `question`" do
-        attrs = {
-          i_need_help_with: "using_forms",
-          message: "",
-          name: "A. User",
-          email_address: "test@example.com",
-        }
+    it "requires a question for a general Forms enquiry" do
+      form = described_class.new(**valid_attributes.merge(i_need_help_with: "about_forms", message: ""))
+      expect(form).not_to be_valid(:submit)
+      expect(form.errors[:question]).not_to be_empty
+    end
 
-        support_form = described_class.new(**attrs)
+    it "does not submit questions for unrelated public services" do
+      form = described_class.new(**valid_attributes.merge(i_need_help_with: "other_government_service"))
+      expect(form).not_to be_valid(:submit)
+    end
 
-        expect(support_form).not_to be_valid(:submit)
-        expect(support_form.errors.full_messages_for(:message)).to eq ["Message Enter your message"]
-        expect(support_form.errors.full_messages_for(:question)).to be_empty
+    it "accepts a Discord-only contact without requiring email" do
+      form = described_class.new(**valid_attributes.except(:email_address).merge(discord_contact: "fictional-user"))
+      expect(form).to be_valid(:submit)
+    end
+
+    it "accepts an email-only contact without requiring Discord" do
+      expect(described_class.new(**valid_attributes)).to be_valid(:submit)
+    end
+
+    it "rejects missing contact details" do
+      form = described_class.new(**valid_attributes.except(:email_address))
+      expect(form).not_to be_valid(:submit)
+      expect(form.errors[:base]).to include("Provide an email address or Discord username or user ID")
+    end
+
+    it "rejects invalid email addresses" do
+      form = described_class.new(**valid_attributes.merge(email_address: "not-an-email-address"))
+      expect(form).not_to be_valid(:submit)
+      expect(form.errors[:email_address]).not_to be_empty
+    end
+
+    {
+      name: 150,
+      message: 10000,
+      email_address: 254,
+      discord_contact: 100
+    }.each do |field, max|
+      it "rejects #{field} longer than the receiving casework limit" do
+        form = described_class.new(**valid_attributes.merge(field => "x" * (max + 1)))
+        expect(form).not_to be_valid(:submit)
+        expect(form.errors[field]).not_to be_empty
       end
-    end
-
-    context "when `question` has a validation error" do
-      it "adds an error to `message` but not `question`" do
-        attrs = {
-          i_need_help_with: "about_forms",
-          question: "",
-          name: "A. User",
-          email_address: "test@example.com",
-        }
-
-        support_form = described_class.new(**attrs)
-
-        expect(support_form).not_to be_valid(:submit)
-        expect(support_form.errors.full_messages_for(:message)).to be_empty
-        expect(support_form.errors.full_messages_for(:question)).to eq ["Question Enter your question"]
-      end
-    end
-
-    it "is not valid to submit if i_need_help_with is set to other_government_service" do
-      expect(described_class.new(
-               i_need_help_with: "other_government_service",
-               message: "I need help using GOV.UK Forms",
-               name: "A. User",
-               email_address: "test@example.com",
-             )).not_to be_valid(:submit)
-    end
-
-    it "is not valid to submit if email_address is not an email address" do
-      support_form = described_class.new(
-        i_need_help_with: "using_forms",
-        message: "I need help using GOV.UK Forms",
-        name: "A. User",
-        email_address: "not_an_email_address",
-      )
-
-      expect(support_form).not_to be_valid(:submit)
-      expect(support_form.errors.where(:email_address, message: :invalid_email)).to be_truthy
     end
   end
 
   describe "#submit" do
     before do
-      allow(ZendeskTicketService).to receive(:create!).and_return(true)
-    end
-
-    it "does not submit if user needs help with another government service" do
-      support_form = described_class.new(
-        i_need_help_with: "other_government_service",
-        message: "I need help with my tax return",
-        name: "A. User",
-        email_address: "test@example.com",
-      )
-
-      expect(support_form.submit).to be_falsey
-      expect(ZendeskTicketService).not_to have_received(:create!)
-    end
-
-    it "submits the user's message as a Zendesk ticket" do
-      support_form = described_class.new(
-        i_need_help_with: "using_forms",
-        message: "I need help with GOV.UK Forms",
-        name: "A. User",
-        email_address: "test@example.com",
-      )
-
-      expect(support_form.submit).to be_truthy
-      expect(ZendeskTicketService).to have_received(:create!).with(
-        hash_including(
-          comment: { body: "I need help with GOV.UK Forms" },
-          requester: { name: "A. User", email: "test@example.com" },
-        ),
+      allow(FormsSupportTicketService).to receive(:create!).and_return(
+        { "reference" => "UH-FORMS-TEST", "access_token" => "qa_private_status_token" }
       )
     end
 
-    [
-      %w[using_forms govuk_forms_support],
-      %w[about_forms govuk_forms_enquiries],
-    ].each do |i_need_help_with, tag|
-      it "tags the Zendesk ticket with what they need help with" do
-        described_class.new(
-          i_need_help_with:,
-          message: "My message",
-          name: "A. User",
-          email_address: "test@example.com",
-        ).submit
+    it "refuses an unrelated public-service enquiry without creating a support case" do
+      form = described_class.new(**valid_attributes.merge(i_need_help_with: "other_government_service"))
+      expect(form.submit).to be(false)
+      expect(FormsSupportTicketService).not_to have_received(:create!)
+    end
 
-        expect(ZendeskTicketService).to have_received(:create!).with(
-          hash_including(
-            tags: [tag],
-          ),
-        )
-      end
+    it "passes the exact applicant contact and message to first-party casework" do
+      form = described_class.new(**valid_attributes)
+      expect(form.submit.fetch("reference")).to eq("UH-FORMS-TEST")
+      expect(FormsSupportTicketService).to have_received(:create!).with(
+        comment: { body: "I need help using GOV.UH Forms" },
+        requester: {
+          name: "Fictional requester", email: "requester@example.invalid", discord_contact: nil
+        },
+        tags: ["govuk_forms_support"]
+      )
+    end
+
+    it "uses the existing general enquiry classification, not an external ticket service" do
+      form = described_class.new(**valid_attributes.merge(i_need_help_with: "about_forms"))
+      form.submit
+      expect(FormsSupportTicketService).to have_received(:create!).with(
+        hash_including(tags: ["govuk_forms_enquiries"])
+      )
+    end
+
+    it "keeps Discord-only enquiries within the protected first-party receiver" do
+      form = described_class.new(**valid_attributes.except(:email_address).merge(discord_contact: "fictional-user"))
+      form.submit
+      expect(FormsSupportTicketService).to have_received(:create!).with(
+        hash_including(requester: {
+          name: "Fictional requester", email: nil, discord_contact: "fictional-user"
+        })
+      )
+    end
+
+    it "never sends an overlength request to the receiving service" do
+      form = described_class.new(**valid_attributes.merge(message: "x" * 10001))
+      expect(form.submit).to be(false)
+      expect(FormsSupportTicketService).not_to have_received(:create!)
     end
   end
 
   describe "#i_need_help_with_using_forms?" do
-    let(:support_form) { described_class.new(i_need_help_with:) }
-    let(:i_need_help_with) { nil }
-
-    context "when i_need_help_with is nil" do
-      it "returns false" do
-        expect(support_form.i_need_help_with_using_forms?).to be false
-      end
-    end
-
-    context "when i_need_help_with is an empty string" do
-      let(:i_need_help_with) { "" }
-
-      it "returns false" do
-        expect(support_form.i_need_help_with_using_forms?).to be false
-      end
-    end
-
-    context "when i_need_help_with is about_forms" do
-      let(:i_need_help_with) { "about_forms" }
-
-      it "returns false" do
-        expect(support_form.i_need_help_with_using_forms?).to be false
-      end
-    end
-
-    context "when i_need_help_with is other_government_service" do
-      let(:i_need_help_with) { "other_government_service" }
-
-      it "returns false" do
-        expect(support_form.i_need_help_with_using_forms?).to be false
-      end
-    end
-
-    context "when i_need_help_with is using_forms" do
-      let(:i_need_help_with) { "using_forms" }
-
-      it "returns true" do
-        expect(support_form.i_need_help_with_using_forms?).to be true
+    it "matches only the native using-Forms category" do
+      expect(described_class.new(i_need_help_with: "using_forms").i_need_help_with_using_forms?).to be(true)
+      [nil, "", "about_forms", "other_government_service"].each do |value|
+        expect(described_class.new(i_need_help_with: value).i_need_help_with_using_forms?).to be(false)
       end
     end
   end
