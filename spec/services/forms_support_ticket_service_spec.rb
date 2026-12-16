@@ -61,6 +61,44 @@ RSpec.describe FormsSupportTicketService do
     expect(verified).to be(true)
   end
 
+  it "delivers signed messages to the exact isolated Forms Admin network alias" do
+    ENV["FORMS_SUPPORT_API_URL"] = "http://forms-support-admin:3000/api/internal/support_enquiries"
+    receiver = ENV.fetch("FORMS_SUPPORT_API_URL")
+    verified = false
+
+    stub_request(:post, receiver).to_return do |request|
+      timestamp, signature = signed_timestamp_and_signature(request)
+      verified = signature == OpenSSL::HMAC.hexdigest("SHA256", secret, "#{timestamp}.#{request.body}")
+      { status: 201, headers: { "Content-Type" => "application/json" },
+        body: { reference: "UH-FORMS-PRIVATE1", access_token: "a" * 43 }.to_json }
+    end
+
+    result = described_class.create!(comment:, requester:, tags: ["govuk_forms_support"])
+    expect(result.fetch("reference")).to eq("UH-FORMS-PRIVATE1")
+    expect(verified).to be(true)
+  end
+
+  it "rejects a lookalike Forms Admin hostname outside the private network" do
+    ENV["FORMS_SUPPORT_API_URL"] = "http://forms-support-admin.example.com:3000/api/internal/support_enquiries"
+    expect {
+      described_class.create!(comment:, requester:, tags: ["govuk_forms_support"])
+    }.to raise_error(FormsSupportTicketService::DeliveryError, /Unsupported support service address/)
+  end
+
+  it "rejects a nonstandard port on the private Forms Admin hostname" do
+    ENV["FORMS_SUPPORT_API_URL"] = "http://forms-support-admin:8080/api/internal/support_enquiries"
+    expect {
+      described_class.create!(comment:, requester:, tags: ["govuk_forms_support"])
+    }.to raise_error(FormsSupportTicketService::DeliveryError, /Unsupported support service address/)
+  end
+
+  it "rejects a private host with an unexpected path" do
+    ENV["FORMS_SUPPORT_API_URL"] = "http://forms-support-admin:3000/private/other"
+    expect {
+      described_class.create!(comment:, requester:, tags: ["govuk_forms_support"])
+    }.to raise_error(FormsSupportTicketService::DeliveryError, /Unsupported support service address/)
+  end
+
   it "refuses to send case material to an external support endpoint" do
     ENV["FORMS_SUPPORT_API_URL"] = "https://untrusted.example/support"
     expect {
