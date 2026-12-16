@@ -92,10 +92,10 @@ describe "support/form.html.erb", type: :view do
   end
 
   it "shows the same maximum field lengths as the protected support casework receiver" do
-    expect(rendered).to have_field("support_form[message]", maxlength: "10000")
-    expect(rendered).to have_field("support_form[name]", maxlength: "150")
-    expect(rendered).to have_field("support_form[email_address]", maxlength: "254")
-    expect(rendered).to have_field("support_form[discord_contact]", maxlength: "100")
+    expect(rendered).to have_css('textarea[name="support_form[message]"][maxlength="10000"]')
+    expect(rendered).to have_css('input[name="support_form[name]"][maxlength="150"]')
+    expect(rendered).to have_css('input[name="support_form[email_address]"][maxlength="254"]')
+    expect(rendered).to have_css('input[name="support_form[discord_contact]"][maxlength="100"]')
   end
 
   context "when support ticketing is unavailable" do
